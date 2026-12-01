@@ -12,6 +12,26 @@
 <title>スケジュール管理</title>
 
 <style>
+/* Local icon fallback: the app does not load an external icon font. */
+.ti{display:inline-block;font-style:normal;line-height:1;text-align:center;min-width:1em;flex-shrink:0}
+.ti-settings::before{content:"⚙"}
+.ti-cloud-upload::before{content:"↑"}
+.ti-search::before{content:"🔍"}
+.ti-refresh::before{content:"↻"}
+.ti-download::before{content:"↓"}
+.ti-chevron-left::before{content:"‹"}
+.ti-chevron-right::before{content:"›"}
+.ti-plus::before{content:"+"}
+.ti-calendar-event::before{content:"▣"}
+.ti-calendar-week::before{content:"▤"}
+.ti-calendar-month::before{content:"▦"}
+.ti-currency-yen::before{content:"¥"}
+.ti-arrows-move::before{content:"↔"}
+.ti-copy::before{content:"⧉"}
+.ti-trash::before{content:"⌫"}
+.ti-building-store::before{content:"▥"}
+.ti-logout::before{content:"⇥"}
+
 #login-screen{position:fixed;inset:0;background:#f8f7f4;display:flex;align-items:center;justify-content:center;z-index:10000}.login-box{padding:28px;background:white;border-radius:14px;max-width:420px;width:94%}.login-box label{display:block;margin:16px 0}.login-box input{width:100%;padding:12px}#login-err{color:#a32d2d;padding:12px 0}body:not(.authenticated) #schedule-app,body:not(.authenticated) .bottom-nav,body:not(.authenticated) .fab{display:none!important}body.saving-operation #schedule-app,body.saving-operation #modal-bg{pointer-events:none}button:disabled{opacity:.45;cursor:not-allowed}
 
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -142,9 +162,9 @@ th,td{border:0.5px solid #e0ded8}
   </div>
   <div id="access-label" role="status"></div><button class="btn" onclick="doLogout()">ログアウト</button><div class="status-bar" id="status-bar">読み込み中...</div>
   <div class="nav">
-    <button class="btn" onclick="shiftPeriod(-1)"><i class="ti ti-chevron-left"></i></button>
+    <button class="btn" onclick="shiftPeriod(-1)" aria-label="前の期間"><i class="ti ti-chevron-left"></i></button>
     <span class="nav-label" id="nav-label"></span>
-    <button class="btn" onclick="shiftPeriod(1)"><i class="ti ti-chevron-right"></i></button>
+    <button class="btn" onclick="shiftPeriod(1)" aria-label="次の期間"><i class="ti ti-chevron-right"></i></button>
     <div class="view-tabs">
       <button class="btn" id="tab-day" onclick="setView('day')">日</button>
       <button class="btn" id="tab-week" onclick="setView('week')">週</button>
