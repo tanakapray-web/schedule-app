@@ -559,8 +559,10 @@ async function saveToSupabase(entry,dk,mi,di=S.deptIdx){
     method:entry.supabase_id?'PATCH':'POST',body:JSON.stringify(record),headers:entry.supabase_id?SafeAuth.revisionHeaders(entry._persistedLocation?.pray_revision):{},
   },[record.id]);
 }
-async function deleteFromSupabase(supabase_id){
-  throw new SafeAuth.AccessError('初回再開では削除を停止しています。訂正は編集から行ってください。');
+async function scheduleAtomic(action,input,mutation=true){
+  const task=appAuth.scheduleAtomic(action,input);
+  if(mutation&&scheduleMutation){const batch=scheduleMutation;batch.tasks.push(task);task.catch(error=>batch.errors.push(error));}
+  return task;
 }
 async function saveData(){
   // Whole-month JSON replacement can overwrite another editor and the legacy date grouping was wrong.
@@ -1017,8 +1019,8 @@ function openEdit(dk,mi,ei){
     <div id="sales-form-wrap">${salesFormHTML(e)}</div>
     <div class="field" style="margin-top:12px"><label>同行スタッフ（その日の出勤者）</label>${staffPickerHTML(dk, e.staff_names)}</div>
     <div class="modal-btns">
-      <button class="btn danger" disabled title="初回再開では削除を停止しています。" onclick="deleteEntry()">削除停止中</button>
-      ${e.repeatId?`<button class="btn danger" disabled title="初回再開では削除を停止しています。" onclick="deleteRepeat(${J(e.repeatId)},${mi})">繰り返し削除停止中</button>`:''}
+      <button class="btn danger" onclick="deleteEntry()">この予定を削除</button>
+      ${e.repeatId?`<button class="btn danger" onclick="deleteRepeat(${J(e.repeatId)},${mi})">繰り返しを削除</button>`:''}
       <button class="btn" onclick="closeModal()">キャンセル</button>
       <button class="btn" onclick="openMove(${J(dk)},${mi},${origIdx},${ei})"><i class="ti ti-arrows-move"></i> 移動</button>
       <button class="btn" onclick="openCopy(${J(dk)},${mi},${origIdx})"><i class="ti ti-copy"></i> コピー</button>
@@ -1092,23 +1094,43 @@ async function updateEntry(){
   const{dk,mi,origIdx}=editCtx,di=S.deptIdx;
   const name=document.getElementById('f-name').value.trim();if(!name){alert('現場名を入力してください');return false;}
   const checkedMis=[...new Set([...document.querySelectorAll('input[name="f-member-cb"]:checked')].map(cb=>parseInt(cb.value)))];
-  if(checkedMis.length!==1)requireAtomicScheduleOperation('複数チーフの更新');
-  if(!getChiefs(di)[checkedMis[0]])throw new SafeAuth.AccessError('チーフを確認してください。');
+  if(!checkedMis.length||checkedMis.some(i=>!getChiefs(di)[i]))throw new SafeAuth.AccessError('チーフを確認してください。');
+  const primary=checkedMis.includes(mi)?mi:checkedMis[0];
   const e=resolveEditRecord();
-  if(checkedMis[0]!==mi){const targetDept=SUPABASE_STORES[di];appAuth.assertSchedule({storeId:targetDept.store_id||undefined,deptId:targetDept.id},true);}
+  if(checkedMis.length===1&&primary!==mi){const targetDept=SUPABASE_STORES[di];appAuth.assertSchedule({storeId:targetDept.store_id||undefined,deptId:targetDept.id},true);}
   if(!e?.supabase_id)throw new SafeAuth.AccessError('更新対象が見つかりません。最新データを確認してください。',409);
   const updated={...e,name,start:getTime('f-start'),end:getTime('f-end'),note:document.getElementById('f-note').value.trim(),
     color:parseInt(document.getElementById('f-color')?.value||0),...getSalesFields(),staff_names:getSelectedStaff()};
-  const oldRecord=scheduleRecord(e,dk,mi,di),newRecord=scheduleRecord(updated,dk,checkedMis[0],di);
+  if(checkedMis.length>1){
+    const source=editCtx.sourceLocation;
+    const original=scheduleRecord(updated,dk,primary,di);
+    const copies=checkedMis.filter(i=>i!==primary).map(i=>scheduleRecord({...updated,supabase_id:undefined,repeatId:undefined},dk,i,di));
+    const result=await scheduleAtomic('update_multiple',{id:source.id,revision:source.pray_revision,record:original,copies});
+    const ids=[original.id,...copies.map(row=>row.id)];
+    if(!Array.isArray(result.ids)||result.ids.length!==ids.length||ids.some(id=>!result.ids.includes(id)))throw new SafeAuth.AccessError('保存件数を確認できません。再読み込みしてください。',409);
+    closeModal();return true;
+  }
+  const oldRecord=scheduleRecord(e,dk,mi,di),newRecord=scheduleRecord(updated,dk,primary,di);
   const changes=Object.fromEntries(Object.entries(newRecord).filter(([key,value])=>key!=='id'&&key!=='repeat_id'&&JSON.stringify(value)!==JSON.stringify(oldRecord[key])));
   const changed=await patchCapturedSchedule(changes);if(changed)closeModal();return changed;
 }
 async function deleteEntry(){
-  throw new SafeAuth.AccessError('初回再開では削除を停止しています。訂正は編集から行ってください。');
+  const entry=resolveEditRecord(),source=editCtx.sourceLocation;
+  if(!confirm('この予定1件だけを削除しますか？'))return false;
+  const result=await scheduleAtomic('delete_one',{id:entry.supabase_id,revision:source.pray_revision});
+  if(result.count!==1)throw new SafeAuth.AccessError('削除件数を確認できません。再読み込みしてください。',409);
+  closeModal();return true;
 }
 async function deleteRepeat(repeatId,mi){
-  // The loaded date window may omit occurrences. Only a server-side scoped transaction may delete a series.
-  requireAtomicScheduleOperation('繰り返し予定の全削除');
+  const entry=resolveEditRecord(),source=editCtx.sourceLocation;
+  if(!repeatId||entry.repeatId!==repeatId||editCtx.mi!==mi)throw new SafeAuth.AccessError('予定を開き直してください。',409);
+  const input={id:entry.supabase_id,revision:source.pray_revision};
+  const preview=await scheduleAtomic('preview_series',input,false);
+  if(!Array.isArray(preview.records)||!preview.records.length)throw new SafeAuth.AccessError('削除対象を確認できません。',409);
+  if(!confirm('この繰り返し予定の全'+preview.records.length+'件（過去分も含む）を削除しますか？'))return false;
+  const result=await scheduleAtomic('delete_series',{...input,records:preview.records});
+  if(result.count!==preview.records.length)throw new SafeAuth.AccessError('削除件数を確認できません。再読み込みしてください。',409);
+  closeModal();return true;
 }
 
 function exportCSV(){
