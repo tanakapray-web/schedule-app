@@ -225,6 +225,17 @@
       if (generation !== start || isSignedOut()) throw new AccessError('ログイン状態が変わりました。',401);
       return response;
     }
+    async function scheduleAtomic(action,input){
+      if(app!=='schedule'||!['update_multiple','delete_one','preview_series','delete_series'].includes(action))throw new AccessError('許可されていない操作です。');
+      await refreshContext();
+      const start=generation,{session}=await verifiedSession();
+      if(start!==generation)throw new AccessError('ログイン状態が変わりました。',401);
+      const response=await safeFetch(checkConfig()+'/rest/v1/rpc/app_schedule_atomic',{method:'POST',headers:{apikey:config.publishableKey,Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({p_action:action,p_input:input})});
+      let result;try{result=await response.json();}catch{}
+      if(start!==generation)throw new AccessError('ログイン状態が変わりました。',401);
+      if(!response.ok||!result||result.action!==action){const error=new AccessError(response.status===409?'予定が変更されています。再読み込みして開き直してください。':'予定の処理結果を確認できません。権限と最新表示を確認してください。',response.status);error.code=result?.code;throw error;}
+      return result;
+    }
     async function setAttendanceCell(params) {
       const keys=['p_dept_id','p_scope_id','p_date','p_staff_id','p_staff_index','p_expected_value','p_value'];
       if(app!=='schedule'||!params||Object.keys(params).length!==keys.length||keys.some(key=>!Object.hasOwn(params,key)))throw new AccessError('出勤変更の入力項目を確認してください。');
@@ -317,7 +328,7 @@
       }
       return result;
     }
-    return { dailyCloseSnapshot, signIn, restore, signOut, refreshContext, request, adminRequest, setAttendanceCell, readStoreDetails, deleteCleaningMaster, canSchedule, canSales, assertSchedule, assertSales,
+    return { dailyCloseSnapshot, signIn, restore, signOut, refreshContext, request, adminRequest, scheduleAtomic, setAttendanceCell, readStoreDetails, deleteCleaningMaster, canSchedule, canSales, assertSchedule, assertSales,
       context: () => access, clear, isConfigured: () => config.enabled === true };
   }
   function revisionHeaders(value){if(!Number.isSafeInteger(value)||value<0)throw new AccessError('記録の版を確認できません。入力内容を控え、再読み込みして開き直してください。',409);return {'X-Pray-Expected-Revision':String(value)};}
